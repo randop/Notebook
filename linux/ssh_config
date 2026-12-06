@@ -9,8 +9,17 @@ ControlPersist yes
 
 Host gitlab.com
   PreferredAuthentications publickey
-  IdentityFile ~/.ssh/gitlab_security_crypt
+  IdentityFile ~/.ssh/id_ecdsa
+  KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com
+  IdentitiesOnly yes
 
 Host github.com
   PreferredAuthentications publickey
-  IdentityFile ~/.ssh/github_security_crypt
+  IdentityFile ~/.ssh/id_ecdsa
+  KexAlgorithms sntrup761x25519-sha512@openssh.com
+  IdentitiesOnly yes
+
+Host development.devstation
+  SetEnv TERM=xterm-256color
+  User johnpaul
+
