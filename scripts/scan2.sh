@@ -27,8 +27,8 @@
 
 set -euo pipefail
 
-readonly VERSION="2.0.0"
-readonly BUILD="2026-12-18 build 2"
+readonly VERSION="2.1.0"
+readonly BUILD="2026-12-18 build 1"
 readonly PROG="${0##*/}"
 
 #############################################################################
@@ -79,8 +79,27 @@ readonly PROG="${0##*/}"
 #############################################################################
 
 # Defaults: override with environment variables or command-line options.
+#
+# Quality presets (picked from a menu at start-up, or with -q):
+#     Low      300 dpi
+#     Normal   600 dpi   <- default
+#     High    1200 dpi
+#     Ultra   2400 dpi
+# An exact resolution given with -r (or SCANNER_RESOLUTION) skips the menu.
+#
+# Supported resolutions for pixma:04A91912_4B8E1E (dpi):
+#     75, 150, 300, 600, 1200, 2400, 4800
+#
+# Rough raw size of one A4 page (24-bit color), before JPEG compression:
+#     300 dpi  ~  27 MB  (2552x3508 px)
+#     600 dpi  ~ 107 MB  (5104x7016 px)
+#    1200 dpi  ~ 430 MB  (~10208x14032 px)
+#    2400 dpi  ~ 1.7 GB  (slow; may be limited by the scanner)
+#
+# Unsupported values are rounded UP to the next step by resolve_resolution().
 DEVICE="${SCANNER_DEVICE:-pixma:04A91912_4B8E1E}"
-RESOLUTION="${SCANNER_RESOLUTION:-1200}"
+QUALITY="${SCANNER_QUALITY:-}"
+RESOLUTION="${SCANNER_RESOLUTION:-}"
 MODE="${SCANNER_MODE:-auto}"
 OUTDIR="${SCANNER_OUTDIR:-${HOME}/Documents/scans}"
 MAX_SCANS="${SCANNER_MAX_SCANS:-5000}"
@@ -89,6 +108,7 @@ FLIP=1
 # Runtime state
 SCANIMAGE=""
 IM_CMD=()
+QUALITY_NAME=""
 PARTFILE=""
 C_BLUE=""
 C_YELLOW=""
@@ -124,9 +144,12 @@ Scan pages one at a time from a SANE flatbed scanner into JPEG files.
 Options:
   -d DEVICE   SANE device name, or "auto" for the first detected scanner
               (default: ${DEVICE})
-  -r DPI      Scan resolution in dpi (default: ${RESOLUTION}). Values the
-              scanner does not support are rounded UP to the next supported
-              step (e.g. 800 becomes 1200 on a Pixma)
+  -q QUALITY  Quality preset: low (300 dpi), normal (600 dpi, default),
+              high (1200 dpi) or ultra (2400 dpi). Without -q or -r you are
+              asked to choose at start-up.
+  -r DPI      Exact resolution in dpi; overrides -q. Values the scanner does
+              not support are rounded UP to the next supported step
+              (e.g. 800 becomes 1200 on a Pixma)
   -m MODE     Scan mode, e.g. auto, Color, Gray (default: ${MODE})
   -o DIR      Output directory (default: ${OUTDIR})
   -n COUNT    Stop after COUNT pages (default: ${MAX_SCANS})
@@ -135,8 +158,8 @@ Options:
   -V          Show version and exit
 
 Environment overrides:
-  SCANNER_DEVICE, SCANNER_RESOLUTION, SCANNER_MODE, SCANNER_OUTDIR,
-  SCANNER_MAX_SCANS, NO_COLOR
+  SCANNER_DEVICE, SCANNER_QUALITY, SCANNER_RESOLUTION, SCANNER_MODE,
+  SCANNER_OUTDIR, SCANNER_MAX_SCANS, NO_COLOR
 
 At the prompt, press any key to scan the next page, or q to quit.
 EOF
@@ -175,9 +198,10 @@ BANNER
 
 parse_args() {
     local opt
-    while getopts ':d:r:m:o:n:FhV' opt; do
+    while getopts ':d:q:r:m:o:n:FhV' opt; do
         case "${opt}" in
         d) DEVICE="${OPTARG}" ;;
+        q) QUALITY="${OPTARG}" ;;
         r) RESOLUTION="${OPTARG}" ;;
         m) MODE="${OPTARG}" ;;
         o) OUTDIR="${OPTARG}" ;;
@@ -201,7 +225,15 @@ parse_args() {
     shift $((OPTIND - 1))
     [[ $# -eq 0 ]] || die "unexpected argument: $1"
 
-    [[ "${RESOLUTION}" =~ ^[0-9]+$ ]] || die "resolution must be a positive integer: ${RESOLUTION}"
+    if [[ -n "${RESOLUTION}" ]]; then
+        [[ "${RESOLUTION}" =~ ^[1-9][0-9]*$ ]] ||
+            die "resolution must be a positive integer: ${RESOLUTION}"
+    fi
+    if [[ -n "${QUALITY}" ]]; then
+        QUALITY="${QUALITY,,}"
+        quality_dpi "${QUALITY}" >/dev/null ||
+            die "quality must be one of: low, normal, high, ultra (got: ${QUALITY})"
+    fi
     [[ "${MAX_SCANS}" =~ ^[1-9][0-9]*$ ]] || die "count must be a positive integer: ${MAX_SCANS}"
     [[ -n "${DEVICE}" ]] || die "device must not be empty"
 }
@@ -277,6 +309,80 @@ resolve_resolution() {
     fi
 }
 
+# Map a quality preset name to its resolution in dpi.
+quality_dpi() {
+    case "$1" in
+    low) echo 300 ;;
+    normal) echo 600 ;;
+    high) echo 1200 ;;
+    ultra) echo 2400 ;;
+    *) return 1 ;;
+    esac
+}
+
+# Ask which quality to use. Sets QUALITY. Enter picks the default (Normal).
+select_quality() {
+    local key
+
+    cat <<MENU
+Select scan quality:
+  1) Low      300 dpi  - quick drafts
+  2) Normal   600 dpi  - everyday documents (default)
+  3) High    1200 dpi  - fine detail, large files
+  4) Ultra   2400 dpi  - archival, very slow, huge files
+
+MENU
+
+    while true; do
+        printf 'Quality [1-4, Enter = Normal]: '
+        if ! IFS= read -r -n 1 -s key; then
+            echo
+            QUALITY="normal"
+            break
+        fi
+        case "${key}" in
+        '' | $'\n') QUALITY="normal" ;;
+        1 | [lL]) QUALITY="low" ;;
+        2 | [nN]) QUALITY="normal" ;;
+        3 | [hH]) QUALITY="high" ;;
+        4 | [uU]) QUALITY="ultra" ;;
+        *)
+            printf '\nInvalid choice: %s\n' "${key}" >&2
+            continue
+            ;;
+        esac
+        printf '%s\n\n' "${QUALITY^}"
+        break
+    done
+}
+
+# Decide the final resolution: -r wins, then -q / SCANNER_QUALITY, then the
+# start-up menu (interactive terminals only), then Normal.
+choose_resolution() {
+    if [[ -n "${RESOLUTION}" ]]; then
+        [[ -z "${QUALITY}" ]] || warn "-r ${RESOLUTION} overrides quality '${QUALITY}'"
+    else
+        if [[ -z "${QUALITY}" ]]; then
+            if [[ -t 0 ]]; then
+                select_quality
+            else
+                QUALITY="normal"
+            fi
+        fi
+        RESOLUTION="$(quality_dpi "${QUALITY}")"
+    fi
+
+    resolve_resolution
+
+    case "${RESOLUTION}" in
+    300) QUALITY_NAME="Low" ;;
+    600) QUALITY_NAME="Normal" ;;
+    1200) QUALITY_NAME="High" ;;
+    2400) QUALITY_NAME="Ultra" ;;
+    *) QUALITY_NAME="Custom" ;;
+    esac
+}
+
 #############################################################################
 # Scanning
 #############################################################################
@@ -346,14 +452,14 @@ main() {
     "${SCANIMAGE}" -L || warn "could not list scanners"
     echo
     resolve_device
-    resolve_resolution
+    choose_resolution
 
     local now_ts filename dest
     local scanned=0
     now_ts="$(date '+%Y-%m-%dT%H-%M-%S')"
 
     info "Device:     ${DEVICE}"
-    info "Resolution: ${RESOLUTION} dpi"
+    info "Quality:    ${QUALITY_NAME} (${RESOLUTION} dpi)"
     info "Mode:       ${MODE}"
     info "Output:     ${OUTDIR}"
     echo
