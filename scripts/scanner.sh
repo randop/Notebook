@@ -38,7 +38,7 @@ cat <<EOF
 
 EOF
 
-echo -e "Image Scannner version 1.1 (2026-08-27 build 1)\nInitializing...\n"
+echo -e "Image Scannner version 1.1.1 (2026-12-18 build 1)\nInitializing...\n"
 
 echo -e "$(/usr/bin/scanimage -L)\n"
 
@@ -98,7 +98,9 @@ for i in $(seq -f "%05g" 1 5000); do
     filename="${NOWTS}_${i}.jpg"
     echo "File: ${filename}"
     /usr/bin/scanimage -d pixma:04A91912_4B8E1E -p -v --format=jpeg --gamma=auto --mode=auto --resolution=600 -o "${HOME}/Documents/scans/${filename}"
-    convert "${HOME}/Documents/scans/${filename}" -flip "${HOME}/Documents/scans/${filename}"
+    if command -v convert >/dev/null 2>&1; then
+        convert "${HOME}/Documents/scans/${filename}" -flip "${HOME}/Documents/scans/${filename}"
+    fi
     read -n 1 -s -r -p "Press any key to continue"
     echo -e "\n"
 done
