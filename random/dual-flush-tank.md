@@ -1,6 +1,6 @@
 # Dual Flush Toilet Tank
 
-![dual flush tank](https://gitlab.com/randop/notebook/-/raw/main/assets/dual-flush-tank.png?ref_type=heads&inline=false)
+![dual flush tank](https://gitlab.com/randop/notebook/-/blob/6c8dbceae1b5183be338b2e393e64b664a02ea60/assets/dual-flush-tank.png?ref_type=heads&inline=false)
 
 ## 1. Overview
 
@@ -14,8 +14,6 @@ The system combines a fill valve, refill tube, dual-flush valve, flush button, r
 Each component performs a specific function to regulate water entry, water storage, flushing, and refilling.
 
 ## 2. System Components
-
-![Dual Flush Toilet Tank Component Diagram](./assets/dual-flush.png)
 
 ### 2.1 Flush Button
 
